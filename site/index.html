@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hook Relay — Webhooks seguros con outbox transaccional</title>
+  <meta name="description" content="Relay de webhooks orientado a eventos: HMAC-SHA256, idempotencia y patrón transactional outbox en Python/FastAPI.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0a0e17;
+      --surface: #111827;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --accent: #22d3ee;
+      --accent-dim: #0891b2;
+      --success: #34d399;
+      --warning: #fbbf24;
+      --glow: rgba(34, 211, 238, 0.15);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Space Grotesk', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+
+    .grid-bg {
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(var(--border) 1px, transparent 1px),
+        linear-gradient(90deg, var(--border) 1px, transparent 1px);
+      background-size: 48px 48px;
+      opacity: 0.35;
+      mask-image: radial-gradient(ellipse at 50% 0%, black 20%, transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .glow-orb {
+      position: fixed;
+      width: 600px;
+      height: 600px;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--glow) 0%, transparent 70%);
+      top: -200px;
+      right: -100px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    header, main, footer {
+      position: relative;
+      z-index: 1;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 0 1.5rem;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 1.5rem;
+      padding-bottom: 1.5rem;
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-weight: 700;
+      font-size: 1.25rem;
+    }
+
+    .logo-icon {
+      width: 36px;
+      height: 36px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-dim));
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.85rem;
+      color: var(--bg);
+      font-weight: 600;
+    }
+
+    nav a {
+      color: var(--muted);
+      text-decoration: none;
+      margin-left: 1.5rem;
+      font-size: 0.95rem;
+      transition: color 0.2s;
+    }
+
+    nav a:hover { color: var(--accent); }
+
+    .hero {
+      padding: 4rem 0 3rem;
+      text-align: center;
+    }
+
+    .badge {
+      display: inline-block;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.35rem 1rem;
+      font-size: 0.8rem;
+      color: var(--accent);
+      font-family: 'JetBrains Mono', monospace;
+      margin-bottom: 1.5rem;
+    }
+
+    h1 {
+      font-size: clamp(2.2rem, 5vw, 3.5rem);
+      font-weight: 700;
+      line-height: 1.15;
+      margin-bottom: 1rem;
+      background: linear-gradient(135deg, var(--text) 30%, var(--accent));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero p {
+      font-size: 1.15rem;
+      color: var(--muted);
+      max-width: 620px;
+      margin: 0 auto 2rem;
+    }
+
+    .cta-group {
+      display: flex;
+      gap: 1rem;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.75rem 1.5rem;
+      border-radius: 10px;
+      font-weight: 500;
+      text-decoration: none;
+      transition: transform 0.15s, box-shadow 0.15s;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-dim));
+      color: var(--bg);
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 30px var(--glow);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    .btn-secondary:hover { border-color: var(--accent); }
+
+    .flow-section {
+      padding: 3rem 0;
+    }
+
+    .section-title {
+      text-align: center;
+      font-size: 1.75rem;
+      margin-bottom: 0.5rem;
+    }
+
+    .section-sub {
+      text-align: center;
+      color: var(--muted);
+      margin-bottom: 2.5rem;
+    }
+
+    .flow-diagram {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 2rem;
+      overflow-x: auto;
+    }
+
+    .flow-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+    }
+
+    .node {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.75rem 1.25rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+      white-space: nowrap;
+    }
+
+    .node-accent { border-color: var(--accent); color: var(--accent); }
+    .node-success { border-color: var(--success); color: var(--success); }
+    .node-warning { border-color: var(--warning); color: var(--warning); }
+
+    .arrow {
+      color: var(--muted);
+      font-size: 1.25rem;
+    }
+
+    .features {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1.25rem;
+      padding: 2rem 0 4rem;
+    }
+
+    .feature-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.5rem;
+      transition: border-color 0.2s, transform 0.2s;
+    }
+
+    .feature-card:hover {
+      border-color: var(--accent-dim);
+      transform: translateY(-3px);
+    }
+
+    .feature-icon {
+      font-size: 1.5rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .feature-card h3 {
+      font-size: 1.1rem;
+      margin-bottom: 0.5rem;
+    }
+
+    .feature-card p {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .code-block {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+      margin-top: 2rem;
+      overflow-x: auto;
+    }
+
+    .code-block pre {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      line-height: 1.7;
+      color: var(--muted);
+    }
+
+    .code-block .kw { color: var(--accent); }
+    .code-block .str { color: var(--success); }
+    .code-block .cm { color: #6b7280; }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 2rem 1.5rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="grid-bg"></div>
+  <div class="glow-orb"></div>
+
+  <header>
+    <div class="logo">
+      <div class="logo-icon">HR</div>
+      Hook Relay
+    </div>
+    <nav>
+      <a href="https://github.com/anidroid1184/hook-relay">GitHub</a>
+      <a href="https://github.com/anidroid1184/hook-relay/blob/main/README.md">Docs</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <span class="badge">FastAPI · HMAC · Outbox Pattern</span>
+      <h1>Webhooks seguros,<br>entrega garantizada</h1>
+      <p>
+        Relay orientado a eventos con verificación criptográfica, idempotencia por event ID
+        y patrón transactional outbox para entrega confiable a consumidores downstream.
+      </p>
+      <div class="cta-group">
+        <a class="btn btn-primary" href="https://github.com/anidroid1184/hook-relay">
+          Ver repositorio
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/anidroid1184/hook-relay/blob/main/docs/architecture.md">
+          Arquitectura
+        </a>
+      </div>
+    </section>
+
+    <section class="flow-section">
+      <h2 class="section-title">Flujo de eventos</h2>
+      <p class="section-sub">Desde la firma HMAC hasta la entrega con reintentos</p>
+
+      <div class="flow-diagram">
+        <div class="flow-row">
+          <span class="node">Emisor webhook</span>
+          <span class="arrow">→</span>
+          <span class="node node-accent">Verificar HMAC</span>
+          <span class="arrow">→</span>
+          <span class="node node-warning">Check idempotencia</span>
+          <span class="arrow">→</span>
+          <span class="node">Persistir evento + outbox</span>
+        </div>
+        <div class="flow-row">
+          <span class="node">Outbox Dispatcher</span>
+          <span class="arrow">→</span>
+          <span class="node node-accent">HTTP POST downstream</span>
+          <span class="arrow">→</span>
+          <span class="node node-success">Entregado</span>
+        </div>
+      </div>
+
+      <div class="code-block">
+        <pre><span class="cm"># Cabecera de firma</span>
+<span class="kw">X-Webhook-Signature</span>: t=1723392000,v1=<span class="str">a3f8...hmac_sha256</span>
+<span class="kw">X-Event-Id</span>: evt_payment_001
+<span class="kw">X-Event-Type</span>: payment.completed</pre>
+      </div>
+    </section>
+
+    <section class="features">
+      <article class="feature-card">
+        <div class="feature-icon">🔐</div>
+        <h3>HMAC-SHA256</h3>
+        <p>Firma sobre timestamp + payload. Rechazo de firmas inválidas y replays fuera de ventana temporal.</p>
+      </article>
+      <article class="feature-card">
+        <div class="feature-icon">🔑</div>
+        <h3>Idempotencia</h3>
+        <p>Cada X-Event-Id se procesa una sola vez. Reenvíos concurrentes no duplican filas outbox.</p>
+      </article>
+      <article class="feature-card">
+        <div class="feature-icon">📦</div>
+        <h3>Transactional Outbox</h3>
+        <p>Evento y mensaje outbox en la misma transacción. Entrega asíncrona con reintentos exponenciales.</p>
+      </article>
+      <article class="feature-card">
+        <div class="feature-icon">🔄</div>
+        <h3>Crash Recovery</h3>
+        <p>Mensajes stuck en processing se recuperan automáticamente tras fallo del dispatcher.</p>
+      </article>
+      <article class="feature-card">
+        <div class="feature-icon">📊</div>
+        <h3>Admin API</h3>
+        <p>Endpoints para listar outbox y consultar estadísticas por estado: pending, delivered, failed.</p>
+      </article>
+      <article class="feature-card">
+        <div class="feature-icon">🧪</div>
+        <h3>Tests adversariales</h3>
+        <p>Cobertura de ataques: HMAC falsificado, replay, skew, duplicados concurrentes y crash mid-dispatch.</p>
+      </article>
+    </section>
+  </main>
+
+  <footer>
+    <p>
+      Hook Relay · MIT License ·
+      <a href="https://github.com/anidroid1184/hook-relay">anidroid1184/hook-relay</a>
+    </p>
+  </footer>
+</body>
+</html>
